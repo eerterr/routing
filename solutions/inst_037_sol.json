@@ -1,0 +1,1 @@
+{"instance_id": "inst_037", "trips": [{"courier_id": 0, "actions": ["P2", "P3", "D2", "D3"]}, {"courier_id": 1, "actions": ["P4", "P6", "D4", "D6"]}, {"courier_id": 2, "actions": ["P5", "D5"]}, {"courier_id": 4, "actions": ["P7", "D7"]}, {"courier_id": 6, "actions": ["P0", "D0"]}, {"courier_id": 7, "actions": ["P1", "D1"]}], "oversize": []}
