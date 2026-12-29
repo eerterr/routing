@@ -10,9 +10,14 @@ import random
 import sys
 from itertools import permutations, product
 from pathlib import Path
+from threading import Event, Thread
 from time import process_time, sleep
 
 from checker import load_instance, validate_solution
+
+
+CPU_SAMPLE = "worker_cpu.json"
+CPU_LIMIT_EXIT = 124
 
 
 # ЦЕЛЕВАЯ ФУНКЦИЯ И РАБОТА С CHECKPOINT
@@ -461,6 +466,34 @@ def run(path, case, deadline, method):
         solve_cp(problem, rec, deadline)
 
 
+def run_worker(path, case, deadline, method, hard_deadline):
+    if os.name != "nt":
+        run(path, case, deadline, method)
+        return
+
+    # Windows может занижать CPU при чтении счётчика из родительского процесса.
+    # У рабочего процесса есть собственный контроль и замер на выходе.
+    finished = Event()
+    sample = case / CPU_SAMPLE
+
+    def watch_cpu():
+        while not finished.wait(.025):
+            elapsed = process_time()
+            if elapsed >= hard_deadline:
+                atomic(sample, elapsed)
+                os._exit(CPU_LIMIT_EXIT)
+
+    watchdog = Thread(target=watch_cpu, daemon=True)
+    watchdog.start()
+    try:
+        run(path, case, deadline, method)
+    finally:
+        finished.set()
+        watchdog.join()
+        atomic(sample, process_time())
+
+
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3]), sys.argv[4])
+    run_worker(Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3]), sys.argv[4],
+        float(sys.argv[5]))
 

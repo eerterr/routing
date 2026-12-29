@@ -18,7 +18,7 @@ from pathlib import Path
 import psutil
 
 from checker import load_instance, validate_solution
-from solver_core.worker import atomic, objective
+from solver_core.worker import CPU_LIMIT_EXIT, CPU_SAMPLE, atomic, objective
 
 
 # СБОРКА НАТИВНОГО PRICING
@@ -95,6 +95,8 @@ def dispatch(path, out, case, seconds, method, start, writer, stream):
     empty = dict(instance_id=name, trips=[], oversize=[])
     initial = objective(validate_solution(instance, empty))
     checkpoint = case / "checkpoint.json"
+    cpu_sample = case / CPU_SAMPLE
+    cpu_sample.unlink(missing_ok=True)
     atomic(checkpoint, dict(schedule=empty, upper=initial, lower=0, events=[], info={}))
     atomic(dest, empty)
     launch_cpu = time.process_time() - start
@@ -106,7 +108,8 @@ def dispatch(path, out, case, seconds, method, start, writer, stream):
 
     # Запускаем worker как модуль, чтобы работали относительные импорты solver_core
     command = [sys.executable, "-B", "-m", "solver_core.worker", str(path),
-               str(case), str(seconds - launch_cpu - 2*reserve), method]
+               str(case), str(seconds - launch_cpu - 2 * reserve), method,
+               str(seconds - launch_cpu - reserve)]
     rss = 0
     stopped = "finished"
     with (case / "stderr.log").open("w", encoding="utf-8") as log:
@@ -130,9 +133,14 @@ def dispatch(path, out, case, seconds, method, start, writer, stream):
             stopped = "keyboard interrupt"
             child.kill() if os.name == "nt" else os.kill(child.pid, 9)
         finally:
-            child_cpu = finish_cpu(child)
-    if child.returncode and stopped == "finished":
-        stopped = "worker error, last checkpoint"
+            external_cpu = finish_cpu(child)
+    reported_cpu = json.loads(cpu_sample.read_bytes()) if cpu_sample.exists() else None
+    child_cpu = external_cpu if reported_cpu is None else max(external_cpu, reported_cpu)
+    if stopped == "finished":
+        if child.returncode == CPU_LIMIT_EXIT:
+            stopped = "CPU watchdog"
+        elif child.returncode:
+            stopped = "worker error, last checkpoint"
     record = json.loads(checkpoint.read_bytes())
     atomic(dest, record["schedule"])
     checked = validate_solution(instance, json.loads(dest.read_bytes()))
@@ -142,6 +150,7 @@ def dispatch(path, out, case, seconds, method, start, writer, stream):
     gap = (ub - lb) / max(1000, abs(ub))
     info = dict(instance=name, budget=seconds, method=method, seed=0, stop=stopped,
                 valid=True, upper=ub, lower=lb, gap=gap, child_cpu=child_cpu,
+                external_child_cpu=external_cpu, reported_child_cpu=reported_cpu,
                 peak_worker_bytes=rss, first_ub_cpu=launch_cpu, events=record["events"],
                 phases=record["info"], wall=time.perf_counter()-wall)
     atomic(case / "metrics.json", info)
